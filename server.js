@@ -9,6 +9,9 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'change-this-super-secret-key-in-production';
+if (!process.env.JWT_SECRET) {
+  console.warn('WARNING: JWT_SECRET not set. Set it in Render environment variables.');
+}
 
 // ===== FLAGS (ONLY ON SERVER) =====
 const FLAGS = {
@@ -28,7 +31,7 @@ const pool = new Pool({
 // Middleware
 app.use(cors());
 app.use(express.json());
-app.use(express.static(__dirname));
+// NOTE: express.static(__dirname) removed - it exposed server.js and other files.
 
 // ===== Init DB =====
 async function initDB() {
@@ -69,6 +72,15 @@ function auth(req, res, next) {
   }
 }
 
+// ===== Admin Middleware =====
+function adminOnly(req, res, next) {
+  const key = process.env.ADMIN_KEY;
+  if (!key || req.headers['x-admin-key'] !== key) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
+}
+
 // ===== Routes =====
 
 // Register
@@ -101,6 +113,9 @@ app.post('/api/register', async (req, res) => {
 app.post('/api/login', async (req, res) => {
   try {
     const { team, password } = req.body;
+    if (!team || !password) {
+      return res.status(400).json({ error: 'Team and password required' });
+    }
     const result = await pool.query('SELECT * FROM users WHERE team = $1', [team.trim()]);
     const user = result.rows[0];
 
@@ -120,8 +135,11 @@ app.post('/api/login', async (req, res) => {
 app.get('/api/me', auth, async (req, res) => {
   try {
     const userRes = await pool.query('SELECT team, score FROM users WHERE id = $1', [req.user.id]);
+    if (!userRes.rows.length) {
+      return res.status(401).json({ error: 'User no longer exists' });
+    }
     const solvedRes = await pool.query('SELECT points FROM solved WHERE user_id = $1', [req.user.id]);
-    
+
     res.json({
       team: userRes.rows[0].team,
       score: userRes.rows[0].score,
@@ -144,7 +162,6 @@ app.post('/api/submit', auth, async (req, res) => {
       return res.status(400).json({ error: 'Incorrect flag' });
     }
 
-    // Check if already solved
     const check = await pool.query(
       'SELECT id FROM solved WHERE user_id = $1 AND points = $2',
       [req.user.id, points]
@@ -153,7 +170,6 @@ app.post('/api/submit', auth, async (req, res) => {
       return res.status(400).json({ error: 'Flag already submitted' });
     }
 
-    // Insert solved + update score
     await pool.query('INSERT INTO solved (user_id, points) VALUES ($1, $2)', [req.user.id, points]);
     await pool.query('UPDATE users SET score = score + $1 WHERE id = $2', [points, req.user.id]);
 
@@ -181,6 +197,38 @@ app.get('/api/scoreboard', async (req, res) => {
       ORDER BY u.score DESC, flags DESC, u.created_at ASC
     `);
     res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ===== ADMIN (protected by ADMIN_KEY env var) =====
+
+// List all users
+app.get('/api/admin/users', adminOnly, async (req, res) => {
+  try {
+    const r = await pool.query('SELECT id, team, email, score, created_at FROM users ORDER BY id');
+    res.json(r.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Delete a user by team name or id:  DELETE /api/admin/delete-user?team=NAME  or  ?id=5
+app.delete('/api/admin/delete-user', adminOnly, async (req, res) => {
+  try {
+    const { team, id } = req.query;
+    let r;
+    if (id) {
+      r = await pool.query('DELETE FROM users WHERE id = $1 RETURNING id, team', [id]);
+    } else if (team) {
+      r = await pool.query('DELETE FROM users WHERE team = $1 RETURNING id, team', [team]);
+    } else {
+      return res.status(400).json({ error: 'Provide team or id' });
+    }
+    res.json({ deleted: r.rows });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Server error' });
