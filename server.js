@@ -28,7 +28,7 @@ const pool = new Pool({
 // Middleware
 app.use(cors());
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(__dirname));
 
 // ===== Init DB =====
 async function initDB() {
@@ -189,7 +189,7 @@ app.get('/api/scoreboard', async (req, res) => {
 
 // Fallback to frontend
 app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.sendFile(path.join(__dirname, 'index.html'));
 });
 
 // Start
