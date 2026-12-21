@@ -193,8 +193,8 @@ app.get('/api/scoreboard', async (req, res) => {
       SELECT u.team, u.score, COUNT(s.id)::int AS flags
       FROM users u
       LEFT JOIN solved s ON u.id = s.user_id
-      GROUP BY u.id, u.team, u.score
-      ORDER BY u.score DESC, flags DESC, u.created_at ASC
+      GROUP BY u.id, u.team, u.score, u.created_at
+  ORDER BY u.score DESC, MAX(s.id) ASC NULLS LAST, u.created_at ASC
     `);
     res.json(result.rows);
   } catch (err) {
